@@ -188,7 +188,13 @@ class HonCommand:
             second, HonParameterFixed
         ):
             return second
-        if len(second.values) > len(first.values):
+
+        def get_len(item: Parameter) -> int:
+            if isinstance(item, HonParameterRange):
+                return int((item.max - item.min) / item.step) + 1
+            return len(item.values)
+
+        if get_len(second) > get_len(first):
             return second
         return first
 
