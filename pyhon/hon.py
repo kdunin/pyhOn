@@ -1,3 +1,5 @@
+import asyncio
+import asyncio
 import logging
 from pathlib import Path
 from types import TracebackType
@@ -92,9 +94,11 @@ class Hon:
         if appliance.mac_address == "":
             return
         try:
-            await appliance.load_commands()
-            await appliance.load_attributes()
-            await appliance.load_statistics()
+            await asyncio.gather(
+                appliance.load_commands(),
+                appliance.load_attributes(),
+                appliance.load_statistics(),
+            )
         except (KeyError, ValueError, IndexError) as error:
             _LOGGER.exception(error)
             _LOGGER.error("Device data - %s", appliance_data)
@@ -102,20 +106,22 @@ class Hon:
 
     async def setup(self) -> None:
         appliances = await self.api.load_appliances()
+        setup_tasks = []
         for appliance in appliances:
             if (zones := int(appliance.get("zone", "0"))) > 1:
                 for zone in range(zones):
-                    await self._create_appliance(
-                        appliance.copy(), self.api, zone=zone + 1
+                    setup_tasks.append(
+                        self._create_appliance(
+                            appliance.copy(), self.api, zone=zone + 1
+                        )
                     )
-            await self._create_appliance(appliance, self.api)
-        if (
-            self._test_data_path
-            and (
-                test_data := self._test_data_path / "hon-test-data" / "test_data"
-            ).exists()
-            or (test_data := test_data / "..").exists()
-        ):
+            setup_tasks.append(self._create_appliance(appliance, self.api))
+        await asyncio.gather(*setup_tasks)
+        test_data = self._test_data_path / "hon-test-data" / "test_data"
+        if not test_data.exists():
+            test_data = self._test_data_path / ".." / "hon-test-data" / "test_data"
+
+        if test_data.exists():
             api = TestAPI(test_data)
             for appliance in await api.load_appliances():
                 await self._create_appliance(appliance, api)

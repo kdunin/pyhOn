@@ -128,9 +128,7 @@ class MQTTClient:
 
     def _subscribe(self, appliance: HonAppliance) -> None:
         for topic in appliance.info.get("topics", {}).get("subscribe", []):
-            self.client.subscribe(
-                mqtt5.SubscribePacket([mqtt5.Subscription(topic)])
-            ).result(10)
+            self.client.subscribe(mqtt5.SubscribePacket([mqtt5.Subscription(topic)]))
             _LOGGER.info("Subscribed to topic %s", topic)
 
     async def start_watchdog(self) -> None:

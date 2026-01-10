@@ -56,6 +56,8 @@ class HonAppliance:
             self._extra = None
 
     def _get_nested_item(self, item: str) -> Any:
+        if any(k in "0123456789" for k in item.split(".")):
+            return self.data[item]
         result: List[Any] | Dict[str, Any] = self.data
         for key in item.split("."):
             if all(k in "0123456789" for k in key) and isinstance(result, list):
@@ -69,11 +71,19 @@ class HonAppliance:
             item += f"Z{self._zone}"
         if "." in item:
             return self._get_nested_item(item)
-        if item in self.data:
-            return self.data[item]
-        if item in self.attributes["parameters"]:
-            return self.attributes["parameters"][item].value
-        return self.info[item]
+        if item in self._attributes.get("parameters", {}):
+            return self._attributes["parameters"][item].value
+        if item in self._commands:
+            return self._commands[item].parameter_value
+        if item in self._info:
+            return self._info[item]
+        if item in self._statistics:
+            return self._statistics[item]
+        if item in self._attributes:
+            return self._attributes[item]
+        if item in self._additional_data:
+            return self._additional_data[item]
+        return self.data[item]
 
     @overload
     def get(self, item: str, default: None = None) -> Any: ...
