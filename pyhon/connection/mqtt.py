@@ -24,6 +24,8 @@ class MQTTClient:
         self._api = hon.api
         self._appliances = hon.appliances
         self._connection = False
+        self._subscribed = False
+        self._needs_reauth = False
         self._watchdog_task: asyncio.Task[None] | None = None
 
     @property
@@ -34,7 +36,6 @@ class MQTTClient:
 
     async def create(self) -> "MQTTClient":
         await self._start()
-        self._subscribe_appliances()
         await self.start_watchdog()
         return self
 
@@ -51,6 +52,13 @@ class MQTTClient:
         _LOGGER.info(
             "Lifecycle Connection Success: %s", str(lifecycle_connect_success_data)
         )
+        if not lifecycle_connect_success_data.negotiated_settings.rejoined_session:
+            # Resubscribe to all topics after reconnection
+            # This is needed because we use a new client_id each time (no session persistence)
+            _LOGGER.info("MQTT connection established, marking as not subscribed")
+            self._subscribed = False
+        else:
+            _LOGGER.info("Rejoined existing session")
 
     def _on_lifecycle_attempting_connect(
         self,
@@ -68,6 +76,18 @@ class MQTTClient:
         _LOGGER.info(
             "Lifecycle Connection Failure - %s", str(lifecycle_connection_failure_data)
         )
+        connack = lifecycle_connection_failure_data.connack_packet
+        if connack is not None and connack.reason_code in (
+            mqtt5.ConnectReasonCode.NOT_AUTHORIZED,
+            mqtt5.ConnectReasonCode.BAD_USERNAME_OR_PASSWORD,
+        ):
+            _LOGGER.info("MQTT connection rejected as unauthorized, will re-authenticate")
+            self._needs_reauth = True
+            if self._client is not None:
+                # Stop the client's own reconnect loop immediately, otherwise it
+                # keeps retrying with the same stale token until the watchdog
+                # notices and restarts with a fresh one.
+                self._client.stop()
 
     def _on_lifecycle_disconnection(
         self,
@@ -106,10 +126,22 @@ class MQTTClient:
         _LOGGER.info("%s - %s", topic, payload)
 
     async def _start(self) -> None:
+        if self._client is not None:
+            self._client.stop()
+        if self._needs_reauth:
+            _LOGGER.info("Re-authenticating before reconnecting to mqtt")
+            await self._api.auth.refresh()
+            self._needs_reauth = False
+        aws_token = await self._api.load_aws_token()
+        loop = asyncio.get_running_loop()
+        await loop.run_in_executor(None, MQTTClient._build_mqtt_client, self, aws_token)
+        self.client.start()
+
+    def _build_mqtt_client(self, aws_token) -> None:
         self._client = mqtt5_client_builder.websockets_with_custom_authorizer(
             endpoint=const.AWS_ENDPOINT,
             auth_authorizer_name=const.AWS_AUTHORIZER,
-            auth_authorizer_signature=await self._api.load_aws_token(),
+            auth_authorizer_signature=aws_token,
             auth_token_key_name="token",
             auth_token_value=self._api.auth.id_token,
             client_id=f"{self._mobile_id}_{secrets.token_hex(8)}",
@@ -120,11 +152,14 @@ class MQTTClient:
             on_lifecycle_disconnection=self._on_lifecycle_disconnection,
             on_publish_received=self._on_publish_received,
         )
-        self.client.start()
 
     def _subscribe_appliances(self) -> None:
-        for appliance in self._appliances:
-            self._subscribe(appliance)
+        try:
+            for appliance in self._appliances:
+                self._subscribe(appliance)
+            self._subscribed = True
+        except Exception as e:
+            _LOGGER.error("Error subscribing to appliances: %s - %s", repr(e), str(e))
 
     def _subscribe(self, appliance: HonAppliance) -> None:
         for topic in appliance.info.get("topics", {}).get("subscribe", []):
@@ -141,4 +176,6 @@ class MQTTClient:
             if not self._connection:
                 _LOGGER.info("Restart mqtt connection")
                 await self._start()
+            elif not self._subscribed:
+                _LOGGER.info("Resubscribing to appliance topics")
                 self._subscribe_appliances()
