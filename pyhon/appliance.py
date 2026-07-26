@@ -66,14 +66,15 @@ class HonAppliance:
 
     def _get_nested_item(self, item: str) -> Any:
         if any(k in "0123456789" for k in item.split(".")):
-            return self.data[item]
+            result = self.data[item]
+            return result.value if isinstance(result, HonAttribute) else result
         result: List[Any] | Dict[str, Any] = self.data
         for key in item.split("."):
             if all(k in "0123456789" for k in key) and isinstance(result, list):
                 result = result[int(key)]
             elif isinstance(result, dict):
                 result = result[key]
-        return result
+        return result.value if isinstance(result, HonAttribute) else result
 
     def __getitem__(self, item: str) -> Any:
         if self._zone:
