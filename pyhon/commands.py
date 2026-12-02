@@ -74,7 +74,8 @@ class HonCommand:
     def parameter_groups(self) -> Dict[str, Dict[str, Union[str, float]]]:
         result: Dict[str, Dict[str, Union[str, float]]] = {}
         for name, parameter in self._parameters.items():
-            result.setdefault(parameter.group, {})[name] = parameter.intern_value
+            if parameter.is_sent:
+                result.setdefault(parameter.group, {})[name] = parameter.intern_value
         return result
 
     @property
@@ -133,10 +134,13 @@ class HonCommand:
         return await self.send_parameters(params)
 
     async def send_specific(self, param_names: List[str]) -> bool:
-        params: Dict[str, str | float] = {}
-        for key, parameter in self._parameters.items():
-            if key in param_names or parameter.mandatory:
-                params[key] = parameter.value
+        """Send the given and the mandatory parameters, like the app does when
+        settings are changed."""
+        params = {
+            key: value
+            for key, value in self.parameter_groups.get("parameters", {}).items()
+            if key in param_names or self._parameters[key].mandatory
+        }
         return await self.send_parameters(params)
 
     async def send_parameters(self, params: Dict[str, str | float]) -> bool:
@@ -155,7 +159,7 @@ class HonCommand:
             if not result:
                 _LOGGER.error(result)
                 raise ApiError("Can't send command")
-            self.appliance.sync_command_to_params(self.name)
+            self.appliance.sync_command_to_params(self.name, params)
         except NoAuthenticationException:
             _LOGGER.error("No Authentication")
             return False

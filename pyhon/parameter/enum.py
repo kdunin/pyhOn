@@ -29,6 +29,10 @@ class HonParameterEnum(HonParameter):
         if not isinstance(self._values, list):
             self._values = [self._values]
 
+    def reset_allowed_values(self) -> None:
+        values = self._attributes.get("enumValues", []) or []
+        self.values = list(values if isinstance(values, list) else [values])
+
     def __repr__(self) -> str:
         return f"{self.__class__} (<{self.key}> {self.values})"
 
@@ -41,9 +45,7 @@ class HonParameterEnum(HonParameter):
         self._values = values
         if self._default and clean_value(self._default.strip("[]")) not in self.values:
             self._values.append(self._default)
-        _LOGGER.info(
-            "Set values of %s to %s", str(self._key), str(self._values)
-        )
+        _LOGGER.info("Set values of %s to %s", str(self._key), str(self._values))
 
     @property
     def intern_value(self) -> str:
@@ -57,6 +59,7 @@ class HonParameterEnum(HonParameter):
     def value(self, value: str) -> None:
         if value in self.values:
             self._value = value
+            self._has_value = True
             self.check_trigger(value)
         else:
             raise ValueError(f"Allowed values: {self._values} But was: {value}")

@@ -245,6 +245,8 @@ class HonAppliance:
                     values
                 )
         self._attributes |= attributes
+        # Before the derived attributes, which override some values of offline appliances
+        self.sync_params_to_command("settings")
         if self._extra:
             self._attributes = self._extra.attributes(self._attributes)
 
@@ -258,7 +260,6 @@ class HonAppliance:
         if force or not self._last_update or self._last_update < min_age:
             self._last_update = now
             await self.load_attributes()
-            self.sync_params_to_command("settings")
 
     @property
     def command_parameters(self) -> Dict[str, Dict[str, str | float]]:
@@ -302,11 +303,14 @@ class HonAppliance:
     async def data_archive(self, path: Path) -> str:
         return await diagnose.zip_archive(self, path, anonymous=True)
 
-    def sync_command_to_params(self, command_name: str) -> None:
+    def sync_command_to_params(
+        self, command_name: str, params: Dict[str, str | float]
+    ) -> None:
         if not (command := self.commands.get(command_name)):
             return
         for key in self.attributes.get("parameters", {}):
-            if new := command.parameters.get(key):
+            new = command.parameters.get(key)
+            if new and key in params:
                 self.attributes["parameters"][key].update(
                     str(new.intern_value), shield=True
                 )
@@ -314,20 +318,46 @@ class HonAppliance:
     def sync_params_to_command(self, command_name: str) -> None:
         if not (command := self.commands.get(command_name)):
             return
-        for key in command.setting_keys:
+        for key, setting in command.settings.items():
             if (
                 new := self.attributes.get("parameters", {}).get(key)
             ) is None or new.value == "":
                 continue
-            setting = command.settings[key]
             try:
                 if not isinstance(setting, HonParameterRange):
-                    command.settings[key].value = str(new.value)
+                    self._set_reported_value(setting, str(new.value))
                 else:
-                    command.settings[key].value = float(new.value)
+                    self._set_reported_range_value(setting, float(new.value))
             except ValueError as error:
                 _LOGGER.info("Can't set %s - %s", key, error)
                 continue
+
+    @classmethod
+    def _set_reported_range_value(
+        cls, setting: HonParameterRange, value: float
+    ) -> None:
+        """Round to the nearest step: a wine cellar reports whole °F, so a
+        target of 8 °C comes back as 7.8, which a step of 1 rejects."""
+        try:
+            setting.value = cls._round_to_step(setting, value)
+        except ValueError:
+            # The limits come from the last program started by pyhon
+            setting.reset_allowed_values()
+            setting.value = cls._round_to_step(setting, value)
+
+    @staticmethod
+    def _round_to_step(setting: HonParameterRange, value: float) -> float:
+        steps = round((value - setting.min) / setting.step)
+        return round(setting.min + steps * setting.step, 2)
+
+    @staticmethod
+    def _set_reported_value(setting: Parameter, value: str | float) -> None:
+        try:
+            setting.value = value
+        except ValueError:
+            # The limits come from the last program started by pyhon
+            setting.reset_allowed_values()
+            setting.value = value
 
     def sync_command(
         self,
@@ -353,6 +383,8 @@ class HonAppliance:
                 self.sync_parameter(base_param, target_param)
 
     def sync_parameter(self, main: Parameter, target: Parameter) -> None:
+        if not main.has_value:
+            return
         if isinstance(main, HonParameterRange) and isinstance(
             target, HonParameterRange
         ):

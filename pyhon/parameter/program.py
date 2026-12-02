@@ -20,6 +20,10 @@ class HonParameterProgram(HonParameterEnum):
         self._typology: str = "enum"
 
     @property
+    def has_value(self) -> bool:
+        return True
+
+    @property
     def value(self) -> str | float:
         return self._value
 

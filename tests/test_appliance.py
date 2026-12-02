@@ -15,7 +15,9 @@ from pyhon.attributes import HonAttribute
 
 def make_appliance(zone: int = 0) -> HonAppliance:
     appliance = HonAppliance(
-        None, {"applianceTypeId": 3, "macAddress": "aa-bb-cc-dd-ee-ff", "zone": "4"}, zone=zone
+        None,
+        {"applianceTypeId": 3, "macAddress": "aa-bb-cc-dd-ee-ff", "zone": "4"},
+        zone=zone,
     )
     appliance._attributes = {
         "parameters": {
@@ -47,7 +49,9 @@ def test_dotted_parameter_returns_unwrapped_value():
 
 def test_dotted_and_undotted_parameter_access_agree():
     appliance = make_appliance(zone=1)
-    assert appliance.get("onOffStatus") == appliance.get("attributes.parameters.onOffStatus")
+    assert appliance.get("onOffStatus") == appliance.get(
+        "attributes.parameters.onOffStatus"
+    )
 
 
 def test_zone_suffix_applied_to_dotted_lookup():
@@ -166,3 +170,104 @@ def test_ih_disconnected_zeroes_zone_values():
     data = hook.attributes(parent._attributes)
     assert data["active"] is False
     assert data["parameters"]["powerZ1"].value == 0
+
+
+# --- ports of pyhon-revived fixes -------------------------------------------
+
+
+def _command(parameters):
+    from pyhon.commands import HonCommand
+
+    return HonCommand("settings", {"parameters": parameters}, make_appliance())
+
+
+def test_optional_parameter_without_value_is_not_sent():
+    command = _command(
+        {
+            "mand": {"typology": "fixed", "fixedValue": "1", "mandatory": 1},
+            "opt": {
+                "typology": "range",
+                "minimumValue": "0",
+                "maximumValue": "9",
+                "incrementValue": "1",
+            },
+            "dflt": {"typology": "fixed", "fixedValue": "2"},
+        }
+    )
+    groups = command.parameter_groups["parameters"]
+    assert "opt" not in groups and {"mand", "dflt"} <= set(groups)
+    command.parameters["opt"].value = 4
+    assert "opt" in command.parameter_groups["parameters"]
+
+
+def test_send_specific_sends_only_changed_and_mandatory():
+    command = _command(
+        {
+            "mand": {"typology": "fixed", "fixedValue": "1", "mandatory": 1},
+            "a": {"typology": "fixed", "fixedValue": "2"},
+            "b": {"typology": "fixed", "fixedValue": "3"},
+        }
+    )
+    sent = {}
+
+    async def fake_send(params):
+        sent.update(params)
+        return True
+
+    command.send_parameters = fake_send
+    import asyncio
+
+    asyncio.run(command.send_specific(["a"]))
+    assert set(sent) == {"mand", "a"}
+
+
+def test_reported_range_value_is_rounded_to_step():
+    from pyhon.parameter.range import HonParameterRange
+
+    setting = HonParameterRange(
+        "t", {"minimumValue": "2", "maximumValue": "14", "incrementValue": "1"}, "p"
+    )
+    HonAppliance._set_reported_range_value(setting, 7.8)
+    assert setting.value == 8
+
+
+def test_reported_value_outside_program_limits_resets_limits():
+    from pyhon.parameter.range import HonParameterRange
+
+    setting = HonParameterRange(
+        "t", {"minimumValue": "0", "maximumValue": "10", "incrementValue": "1"}, "p"
+    )
+    setting.max = 5  # limit left behind by a previously started program
+    HonAppliance._set_reported_range_value(setting, 9)
+    assert setting.value == 9
+
+
+def test_str_to_float_keeps_fractional_floats():
+    from pyhon.helper import str_to_float
+
+    assert str_to_float(7.5) == 7.5
+    assert str_to_float(7.0) == 7 and isinstance(str_to_float(7.0), int)
+    assert str_to_float("7,5") == 7.5
+
+
+def test_mqtt_update_reaches_every_zone_appliance():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from pyhon.connection.mqtt import MQTTClient
+
+    appliances = [make_appliance(zone=z) for z in (0, 1, 2)]
+    for a in appliances:
+        a.info["topics"] = {"subscribe": ["t/appliancestatus"]}
+        a.sync_params_to_command = MagicMock()
+    client = MQTTClient.__new__(MQTTClient)
+    client._appliances = appliances
+    client._hon = MagicMock()
+    payload = b'{"parameters": [{"parName": "newPar", "parNewVal": "7"}]}'
+    client._on_publish_received(
+        SimpleNamespace(
+            publish_packet=SimpleNamespace(payload=payload, topic="t/appliancestatus")
+        )
+    )
+    assert all(a.attributes["parameters"]["newPar"].value == 7 for a in appliances)
+    client._hon.notify.assert_called_once()
