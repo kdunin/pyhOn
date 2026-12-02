@@ -322,3 +322,33 @@ def test_mqtt_status_recomputes_derived_attributes():
         )
     )
     appliance.refresh_derived_attributes.assert_called_once()
+
+
+def test_connection_setter_keeps_last_conn_event_in_step():
+    appliance = make_appliance()
+    appliance.connection = False
+    assert appliance.attributes["lastConnEvent"]["category"] == "DISCONNECTED"
+    appliance.connection = True
+    assert appliance.attributes["lastConnEvent"]["category"] == "CONNECTED"
+
+
+def test_mqtt_status_message_marks_appliance_online():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from pyhon.connection.mqtt import MQTTClient
+
+    appliance = make_appliance()
+    appliance.connection = False
+    appliance.info["topics"] = {"subscribe": ["t/appliancestatus"]}
+    appliance.sync_params_to_command = MagicMock()
+    client = MQTTClient.__new__(MQTTClient)
+    client._appliances = [appliance]
+    client._hon = MagicMock()
+    payload = b'{"parameters": [{"parName": "powerZ1", "parNewVal": "3"}]}'
+    client._on_publish_received(
+        SimpleNamespace(
+            publish_packet=SimpleNamespace(payload=payload, topic="t/appliancestatus")
+        )
+    )
+    assert appliance.connection is True

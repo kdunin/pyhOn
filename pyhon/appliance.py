@@ -127,6 +127,11 @@ class HonAppliance:
     @connection.setter
     def connection(self, connection: bool) -> None:
         self._connection = connection
+        # The connectivity sensors read lastConnEvent, which REST only loads at
+        # startup. Keep it in step with the presence and status messages.
+        self._attributes.setdefault("lastConnEvent", {})["category"] = (
+            "CONNECTED" if connection else "DISCONNECTED"
+        )
 
     @property
     def appliance_model_id(self) -> str:
