@@ -271,3 +271,54 @@ def test_mqtt_update_reaches_every_zone_appliance():
     )
     assert all(a.attributes["parameters"]["newPar"].value == 7 for a in appliances)
     client._hon.notify.assert_called_once()
+
+
+# --- second batch of pyhon-revived ports ------------------------------------
+
+
+def test_update_parameters_resolves_option_aliases():
+    appliance = make_appliance()
+    appliance._appliance_model = {"options": {"opt1": "powerZ1"}}
+    appliance.update_parameters([{"parName": "opt1", "parNewVal": "9"}])
+    assert appliance.attributes["parameters"]["powerZ1"].value == 9
+    assert "opt1" not in appliance.attributes["parameters"]
+
+
+def test_enum_accepts_value_with_different_case():
+    from pyhon.parameter.enum import HonParameterEnum
+
+    enum = HonParameterEnum("x", {"enumValues": ["A", "b"], "defaultValue": "A"}, "p")
+    enum.value = "a"
+    assert enum.value == "a"
+
+
+def test_trigger_lookup_is_case_insensitive():
+    from pyhon.parameter.fixed import HonParameterFixed
+
+    calls = []
+    param = HonParameterFixed("x", {"fixedValue": "1"}, "p")
+    param.add_trigger("ABC", calls.append, "rule")
+    param.value = "abc"
+    assert calls == ["rule"]
+
+
+def test_mqtt_status_recomputes_derived_attributes():
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from pyhon.connection.mqtt import MQTTClient
+
+    appliance = make_appliance()
+    appliance.info["topics"] = {"subscribe": ["t/appliancestatus"]}
+    appliance.sync_params_to_command = MagicMock()
+    appliance.refresh_derived_attributes = MagicMock()
+    client = MQTTClient.__new__(MQTTClient)
+    client._appliances = [appliance]
+    client._hon = MagicMock()
+    payload = b'{"parameters": [{"parName": "powerZ1", "parNewVal": "3"}]}'
+    client._on_publish_received(
+        SimpleNamespace(
+            publish_packet=SimpleNamespace(payload=payload, topic="t/appliancestatus")
+        )
+    )
+    appliance.refresh_derived_attributes.assert_called_once()
