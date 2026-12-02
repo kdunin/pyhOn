@@ -9,7 +9,6 @@ from awsiot import mqtt5_client_builder  # type: ignore[import-untyped]
 
 from pyhon import const
 from pyhon.appliance import HonAppliance
-from pyhon.attributes import HonAttribute
 
 if TYPE_CHECKING:
     from pyhon import Hon
@@ -99,14 +98,6 @@ class MQTTClient:
         self._connection = False
         _LOGGER.info("Lifecycle Disconnection - %s", str(lifecycle_disconnect_data))
 
-    @staticmethod
-    def _update_parameter(appliance: HonAppliance, parameter: Dict[str, Any]) -> None:
-        parameters = appliance.attributes["parameters"]
-        if (name := parameter["parName"]) in parameters:
-            parameters[name].update(parameter)
-        else:
-            parameters[name] = HonAttribute(parameter)
-
     def _on_publish_received(self, data: mqtt5.PublishReceivedData) -> None:
         if not (data and data.publish_packet and data.publish_packet.payload):
             return
@@ -131,8 +122,8 @@ class MQTTClient:
         self, appliance: HonAppliance, topic: str, payload: Dict[str, Any]
     ) -> None:
         if topic and "appliancestatus" in topic:
-            for parameter in payload["parameters"]:
-                self._update_parameter(appliance, parameter)
+            appliance.update_parameters(payload["parameters"])
+            appliance.refresh_derived_attributes()
             appliance.sync_params_to_command("settings")
         elif topic and "disconnected" in topic:
             _LOGGER.info(

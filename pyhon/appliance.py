@@ -245,8 +245,25 @@ class HonAppliance:
                     values
                 )
         self._attributes |= attributes
+        if category := attributes.get("lastConnEvent", {}).get("category"):
+            self._connection = category != "DISCONNECTED"
         # Before the derived attributes, which override some values of offline appliances
         self.sync_params_to_command("settings")
+        self.refresh_derived_attributes()
+
+    def update_parameters(self, parameters: List[Dict[str, str]]) -> None:
+        """Apply parameter changes from an appliance status message. Options can
+        come as their applianceModel aliases (opt1, opt2, ...)."""
+        options = self.options
+        known = self._attributes.setdefault("parameters", {})
+        for parameter in parameters:
+            name = options.get(parameter["parName"], parameter["parName"])
+            if name in known:
+                known[name].update(parameter)
+            else:
+                known[name] = HonAttribute(parameter)
+
+    def refresh_derived_attributes(self) -> None:
         if self._extra:
             self._attributes = self._extra.attributes(self._attributes)
 
