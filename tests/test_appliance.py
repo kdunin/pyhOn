@@ -103,3 +103,24 @@ def test_bracket_access_matches_get_for_dotted_key():
     assert appliance["attributes.parameters.onOffStatus"] == appliance.get(
         "attributes.parameters.onOffStatus"
     )
+
+
+def test_mqtt_status_update_adds_unknown_parameter():
+    """Regression test: an unknown parName used to raise KeyError and drop the update."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from pyhon.connection.mqtt import MQTTClient
+
+    appliance = make_appliance()
+    appliance.info["topics"] = {"subscribe": ["t/appliancestatus"]}
+    appliance.sync_params_to_command = MagicMock()
+    client = MQTTClient.__new__(MQTTClient)
+    client._appliances = [appliance]
+    client._hon = MagicMock()
+    payload = b'{"parameters": [{"parName": "newPar", "parNewVal": "7"}]}'
+    data = SimpleNamespace(
+        publish_packet=SimpleNamespace(payload=payload, topic="t/appliancestatus")
+    )
+    client._on_publish_received(data)
+    assert appliance.attributes["parameters"]["newPar"].value == 7
