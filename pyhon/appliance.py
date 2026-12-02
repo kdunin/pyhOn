@@ -173,6 +173,22 @@ class HonAppliance:
         return serial_number[:8] if len(serial_number) < 18 else serial_number[:11]
 
     @property
+    def connectivity(self) -> List[str]:
+        """Connection types the appliance supports, e.g. ["wifi", "ble"]"""
+        return [c for c in str(self._info.get("connectivity", "")).split("|") if c]
+
+    @property
+    def features(self) -> Dict[str, bool]:
+        """Per-model feature flags reported by the API (`sections`)"""
+        sections = self._info.get("sections")
+        if not isinstance(sections, dict):
+            return {}
+        return {name: bool(value) for name, value in sections.items()}
+
+    def supports(self, feature: str) -> bool:
+        return self.features.get(feature, False)
+
+    @property
     def model_id(self) -> int:
         return int(self._info.get("applianceModelId", 0))
 
