@@ -93,9 +93,10 @@ class Hon:
         if appliance.mac_address == "":
             return
         try:
+            # commands sync their settings from the attributes, so load those first
+            await appliance.load_attributes()
             await asyncio.gather(
                 appliance.load_commands(),
-                appliance.load_attributes(),
                 appliance.load_statistics(),
             )
         except (KeyError, ValueError, IndexError) as error:

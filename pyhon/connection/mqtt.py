@@ -2,13 +2,14 @@ import asyncio
 import json
 import logging
 import secrets
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, Dict
 
 from awscrt import mqtt5
 from awsiot import mqtt5_client_builder  # type: ignore[import-untyped]
 
 from pyhon import const
 from pyhon.appliance import HonAppliance
+from pyhon.attributes import HonAttribute
 
 if TYPE_CHECKING:
     from pyhon import Hon
@@ -81,7 +82,9 @@ class MQTTClient:
             mqtt5.ConnectReasonCode.NOT_AUTHORIZED,
             mqtt5.ConnectReasonCode.BAD_USERNAME_OR_PASSWORD,
         ):
-            _LOGGER.info("MQTT connection rejected as unauthorized, will re-authenticate")
+            _LOGGER.info(
+                "MQTT connection rejected as unauthorized, will re-authenticate"
+            )
             self._needs_reauth = True
             if self._client is not None:
                 # Stop the client's own reconnect loop immediately, otherwise it
@@ -96,6 +99,14 @@ class MQTTClient:
         self._connection = False
         _LOGGER.info("Lifecycle Disconnection - %s", str(lifecycle_disconnect_data))
 
+    @staticmethod
+    def _update_parameter(appliance: HonAppliance, parameter: Dict[str, Any]) -> None:
+        parameters = appliance.attributes["parameters"]
+        if (name := parameter["parName"]) in parameters:
+            parameters[name].update(parameter)
+        else:
+            parameters[name] = HonAttribute(parameter)
+
     def _on_publish_received(self, data: mqtt5.PublishReceivedData) -> None:
         if not (data and data.publish_packet and data.publish_packet.payload):
             return
@@ -106,9 +117,7 @@ class MQTTClient:
         )
         if topic and "appliancestatus" in topic:
             for parameter in payload["parameters"]:
-                appliance.attributes["parameters"][parameter["parName"]].update(
-                    parameter
-                )
+                self._update_parameter(appliance, parameter)
             appliance.sync_params_to_command("settings")
         elif topic and "disconnected" in topic:
             _LOGGER.info(

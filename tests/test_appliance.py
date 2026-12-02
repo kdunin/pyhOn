@@ -103,3 +103,66 @@ def test_bracket_access_matches_get_for_dotted_key():
     assert appliance["attributes.parameters.onOffStatus"] == appliance.get(
         "attributes.parameters.onOffStatus"
     )
+
+
+def test_mqtt_status_update_adds_unknown_parameter():
+    """Regression test: an unknown parName used to raise KeyError and drop the update."""
+    from types import SimpleNamespace
+    from unittest.mock import MagicMock
+
+    from pyhon.connection.mqtt import MQTTClient
+
+    appliance = make_appliance()
+    appliance.info["topics"] = {"subscribe": ["t/appliancestatus"]}
+    appliance.sync_params_to_command = MagicMock()
+    client = MQTTClient.__new__(MQTTClient)
+    client._appliances = [appliance]
+    client._hon = MagicMock()
+    payload = b'{"parameters": [{"parName": "newPar", "parNewVal": "7"}]}'
+    data = SimpleNamespace(
+        publish_packet=SimpleNamespace(payload=payload, topic="t/appliancestatus")
+    )
+    client._on_publish_received(data)
+    assert appliance.attributes["parameters"]["newPar"].value == 7
+
+
+def test_connectivity_and_features_from_unified_api():
+    appliance = HonAppliance(
+        None,
+        {
+            "applianceTypeId": 3,
+            "macAddress": "aa",
+            "connectivity": "wifi|ble",
+            "sections": {"chatbot": True, "demo": False},
+        },
+    )
+    assert appliance.connectivity == ["wifi", "ble"]
+    assert appliance.features == {"chatbot": True, "demo": False}
+    assert appliance.supports("chatbot") and not appliance.supports("demo")
+    assert not appliance.supports("missing")
+    bare = HonAppliance(None, {"applianceTypeId": 3, "macAddress": "aa"})
+    assert bare.connectivity == [] and bare.features == {}
+
+
+def _ih_hook(zone: int, connected: bool):
+    from pyhon.appliances.ih import Appliance
+
+    parent = make_appliance(zone=zone)
+    parent._connection = connected
+    return parent, Appliance(parent)
+
+
+def test_ih_active_follows_zone():
+    parent, hook = _ih_hook(zone=1, connected=True)
+    assert hook.attributes(parent._attributes)["active"] is True
+    parent, hook = _ih_hook(zone=2, connected=True)
+    assert hook.attributes(parent._attributes)["active"] is False
+    parent, hook = _ih_hook(zone=0, connected=True)
+    assert hook.attributes(parent._attributes)["active"] is True
+
+
+def test_ih_disconnected_zeroes_zone_values():
+    parent, hook = _ih_hook(zone=1, connected=False)
+    data = hook.attributes(parent._attributes)
+    assert data["active"] is False
+    assert data["parameters"]["powerZ1"].value == 0
