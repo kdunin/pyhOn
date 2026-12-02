@@ -112,9 +112,24 @@ class MQTTClient:
             return
         payload = json.loads(data.publish_packet.payload.decode())
         topic = data.publish_packet.topic
-        appliance = next(
+        if not topic:
+            return
+        # A multi-zone appliance is loaded as one appliance per zone plus the base
+        # appliance, all on the same topics: each of them needs the update.
+        appliances = [
             a for a in self._appliances if topic in a.info["topics"]["subscribe"]
-        )
+        ]
+        if not appliances:
+            _LOGGER.warning("No appliance for topic %s", topic)
+            return
+        for appliance in appliances:
+            self._update_appliance(appliance, topic, payload)
+        self._hon.notify()
+        _LOGGER.info("%s - %s", topic, payload)
+
+    def _update_appliance(
+        self, appliance: HonAppliance, topic: str, payload: Dict[str, Any]
+    ) -> None:
         if topic and "appliancestatus" in topic:
             for parameter in payload["parameters"]:
                 self._update_parameter(appliance, parameter)
@@ -131,8 +146,6 @@ class MQTTClient:
             _LOGGER.info("Connected %s", appliance.nick_name)
         elif topic and "discovery" in topic:
             _LOGGER.info("Discovered %s", appliance.nick_name)
-        self._hon.notify()
-        _LOGGER.info("%s - %s", topic, payload)
 
     async def _start(self) -> None:
         if self._client is not None:
