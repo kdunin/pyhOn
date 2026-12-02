@@ -352,3 +352,17 @@ def test_mqtt_status_message_marks_appliance_online():
         )
     )
     assert appliance.connection is True
+
+
+def test_laundry_hooks_detect_pause():
+    import importlib
+
+    for module in ("td", "wd", "wm"):
+        appliance = make_appliance()
+        appliance._attributes = {"parameters": {"machMode": HonAttribute("3")}}
+        hook = importlib.import_module(f"pyhon.appliances.{module}").Appliance(
+            appliance
+        )
+        assert hook.attributes(appliance._attributes)["pause"] is True
+        appliance._attributes = {"parameters": {"machMode": HonAttribute("1")}}
+        assert hook.attributes(appliance._attributes)["pause"] is False
